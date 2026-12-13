@@ -7,6 +7,10 @@ The passes draw the model again. Some nodes must stay out of them:
 - Nodes named in LEFT_OUT_NAMES drive GL behind Coin's back (the
   section view's quick fill switches depth testing and the stencil):
   inside a pass they corrupt its depth texture.
+- An SoFrameLabel (an Origin's axis names) redraws its image whenever
+  the colour it is drawn in changes, and a pass draws it without the
+  view's highlighting: with an axis hovered, every frame changed the
+  model and redrew the passes, and the view, again.
 
 SoShapeScale kits (an Origin's axes and planes, joint markers) size
 themselves for the viewport of whatever pass draws them, and flipped
@@ -14,7 +18,8 @@ their scale every frame in a half-size depth pass: every pass that
 draws the model now has the view's size (ao_pipeline.QUALITY), and the
 kits stay in. Leaving them out meant copying the groups above each one,
 hidden Origins too: some 20000 in a STEP assembly, 40 s to switch the
-effect on.
+effect on. Labels are searched for only where shown, so only a shown
+Origin's kits leave with their labels.
 
 A node kit holding a left-out node is left out whole: a kit's children
 cannot be rebuilt. Only the groups above a left-out node are copied;
@@ -29,7 +34,7 @@ from typing import Any
 Chain = tuple[int, ...]
 
 #: The node types left out, and whether behind hidden switches too.
-LEFT_OUT = (("SoAnnotation", True),)
+LEFT_OUT = (("SoAnnotation", True), ("SoFrameLabel", False))
 #: Nodes left out by name, behind hidden switches too (section_fill.py).
 LEFT_OUT_NAMES = ("NxtSectionFill",)
 

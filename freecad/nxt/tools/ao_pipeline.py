@@ -851,7 +851,10 @@ class FramePass:
     def _render(self, data: Any, action: Any) -> None:
         from pivy import coin
         render = coin.SoGLRenderAction.getClassTypeId()
-        if self.prepass is None or not action.isOfType(render):
+        # The view's action also draws paths (transparent and on-top
+        # objects) later in the frame, passing this node on the way.
+        if (self.prepass is None or not action.isOfType(render)
+                or action.getWhatAppliedTo() != coin.SoAction.NODE):
             return
         if self.before is not None:
             self.before()

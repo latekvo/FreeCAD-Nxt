@@ -199,6 +199,8 @@ class Mirror:
         self.count = -1
         #: The model roots and their node ids when last passed on.
         self.mark: tuple[tuple[int, int], ...] | None = None
+        #: Selection or preselection changed since the last frame.
+        self.relit = False
         self.stale = True
         #: The model's diagonal, measured once until the model changes.
         self.diagonal: float | None = None
@@ -236,11 +238,17 @@ class Mirror:
     def settle(self) -> bool:
         """Pass the model's changes on to the textures; whether it changed.
 
-        A root's node id changes with any change beneath it.
+        A root's node id changes with any change beneath it, highlighting
+        included. Highlighting moves no depth or line; document and view
+        provider changes, which can, clear `mark`.
         """
         mark = tuple((address(child), child.getNodeId())
                      for child in self.children)
+        relit, self.relit = self.relit, False
         if mark == self.mark:
+            return False
+        if relit and self.mark is not None:
+            self.mark = mark
             return False
         self.mark = mark
         self.group.enableNotify(True)
@@ -469,8 +477,37 @@ class _Observer:
         self.owner.forget(doc.Name)
 
 
-class _EditObserver:
-    """Edit mode starting and ending: the effect may step aside for it."""
+class _SelectionObserver:
+    """Selection and preselection: they recolour the model, never move it."""
+
+    def __init__(self, owner: AmbientOcclusion) -> None:
+        self.owner = owner
+
+    def addSelection(self, *_args: Any) -> None:  # noqa: N802
+        self.owner.relit()
+
+    def removeSelection(self, *_args: Any) -> None:  # noqa: N802
+        self.owner.relit()
+
+    def setSelection(self, *_args: Any) -> None:  # noqa: N802
+        self.owner.relit()
+
+    def clearSelection(self, *_args: Any) -> None:  # noqa: N802
+        self.owner.relit()
+
+    def setPreselection(self, *_args: Any) -> None:  # noqa: N802
+        self.owner.relit()
+
+    def removePreselection(self, *_args: Any) -> None:  # noqa: N802
+        self.owner.relit()
+
+
+class _ProviderObserver:
+    """View providers entering edit mode or changing their look.
+
+    The effect may step aside for edit mode; a change of look must not
+    pass for highlighting in settle.
+    """
 
     def __init__(self, owner: AmbientOcclusion) -> None:
         self.owner = owner
@@ -483,6 +520,11 @@ class _EditObserver:
         if not settings.get("AOInSketchEdit"):
             self.owner.sync()
 
+    def slotChangedObject(self, _provider: Any, _prop: str) -> None:  # noqa: N802
+        # FreeCAD signals while still building the provider: reading its
+        # Object then crashes.
+        self.owner.restyled()
+
 
 class AmbientOcclusion(QtCore.QObject):
     """The effect in every 3D view, for as long as it is switched on."""
@@ -492,7 +534,8 @@ class AmbientOcclusion(QtCore.QObject):
         self.mirrors: dict[str, Mirror] = {}
         self.views: dict[int, ViewState] = {}
         self.observer: _Observer | None = None
-        self.edit_observer = _EditObserver(self)
+        self.provider_observer = _ProviderObserver(self)
+        self.selection_observer = _SelectionObserver(self)
         #: Views whose update failed once: reported, not every poll.
         self.failed: set[int] = set()
         self.poll = QtCore.QTimer(self)
@@ -502,7 +545,8 @@ class AmbientOcclusion(QtCore.QObject):
     def install(self) -> None:
         self.observer = _Observer(self)
         App.addDocumentObserver(self.observer)
-        Gui.addDocumentObserver(self.edit_observer)
+        Gui.addDocumentObserver(self.provider_observer)
+        Gui.Selection.addObserver(self.selection_observer)
         self.poll.start()
         self.sync()
 
@@ -513,13 +557,23 @@ class AmbientOcclusion(QtCore.QObject):
                 App.removeDocumentObserver(self.observer)
             self.observer = None
         with contextlib.suppress(Exception):
-            Gui.removeDocumentObserver(self.edit_observer)
+            Gui.removeDocumentObserver(self.provider_observer)
+        with contextlib.suppress(Exception):
+            Gui.Selection.removeObserver(self.selection_observer)
         for state in self.views.values():
             state.release(view_alive=True)
         for mirror in self.mirrors.values():
             mirror.release()
         self.views.clear()
         self.mirrors.clear()
+
+    def relit(self) -> None:
+        for mirror in self.mirrors.values():
+            mirror.relit = True
+
+    def restyled(self) -> None:
+        for mirror in self.mirrors.values():
+            mirror.mark = None
 
     def stale(self, doc_name: str, recheck: bool = True) -> None:
         """Read the model's roots again.

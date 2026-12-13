@@ -2,7 +2,7 @@
 
 Run with: python3 tests/test_ambient_occlusion.py   (needs PySide6)
 
-Logic with stubs: the Coin node tree and the GL callbacks need a running
+Logic with stubs: the Coin node tree and the GL drawing need a running
 FreeCAD and are not exercised here.
 """
 
@@ -475,6 +475,139 @@ class PyOpenGLTests(unittest.TestCase):
             pyopengl._configure()
         self.assertFalse(fake.ERROR_CHECKING)  # type: ignore[attr-defined]
         self.assertFalse(fake.ERROR_LOGGING)  # type: ignore[attr-defined]
+
+
+class Root:
+    """A model root: its node id changes with anything beneath it."""
+
+    def __init__(self) -> None:
+        self.this = 1
+        self.node_id = 1
+
+    def getNodeId(self) -> int:  # noqa: N802 - Coin's API
+        return self.node_id
+
+
+class Sealed:
+    """The mirror's group: its touches redraw the passes."""
+
+    def __init__(self) -> None:
+        self.touches = 0
+
+    def enableNotify(self, _on: bool) -> None:  # noqa: N802 - Coin's API
+        pass
+
+    def touch(self) -> None:
+        self.touches += 1
+
+
+class HighlightTests(unittest.TestCase):
+    """Hovering and selecting recolour the model and redraw nothing."""
+
+    def setUp(self) -> None:
+        self.effect = ao.AmbientOcclusion()
+        self.root = Root()
+        mirror = ao.Mirror.__new__(ao.Mirror)
+        mirror.children, mirror.group = [self.root], Sealed()
+        mirror.mark, mirror.relit = None, False
+        mirror.version, mirror.diagonal, mirror.recheck_due = 0, None, 0
+        mirror.settle()
+        self.mirror = self.effect.mirrors["Doc"] = mirror
+        self.selection = ao._SelectionObserver(self.effect)
+
+    def redraws(self) -> int:
+        """The passes' redraws in a frame after the model's ids changed."""
+        before = self.mirror.group.touches
+        self.root.node_id += 1
+        self.mirror.settle()
+        return self.mirror.group.touches - before
+
+    def test_highlighting_keeps_the_passes(self) -> None:
+        for signal in (
+                lambda s: s.setPreselection("Doc", "Box", "Face1"),
+                lambda s: s.removePreselection("Doc", "Box", "Face1"),
+                lambda s: s.addSelection("Doc", "Box", "Face1", (0, 0, 0)),
+                lambda s: s.removeSelection("Doc", "Box", "Face1"),
+                lambda s: s.setSelection("Doc"),
+                lambda s: s.clearSelection("Doc")):
+            signal(self.selection)
+            self.assertEqual(self.redraws(), 0)
+
+    def test_other_changes_redraw_the_passes(self) -> None:
+        self.assertEqual(self.redraws(), 1)
+
+    def test_a_highlight_covers_one_frame(self) -> None:
+        self.selection.setPreselection("Doc", "Box", "Face1")
+        self.redraws()
+        self.assertEqual(self.redraws(), 1)
+
+    def test_document_change_with_a_highlight_redraws(self) -> None:
+        box = types.SimpleNamespace(Document=types.SimpleNamespace(Name="Doc"))
+        ao._Observer(self.effect).slotChangedObject(box, "Shape")
+        self.selection.addSelection("Doc", "Box", "", (0, 0, 0))
+        self.assertEqual(self.redraws(), 1)
+
+    def test_view_provider_change_with_a_highlight_redraws(self) -> None:
+        # a provider still being built has no object to read
+        ao._ProviderObserver(self.effect).slotChangedObject(
+            object(), "Transparency")
+        self.selection.addSelection("Doc", "Box", "", (0, 0, 0))
+        self.assertEqual(self.redraws(), 1)
+
+
+class DrewError(Exception):
+    """FramePass went on to draw the prepass."""
+
+
+class Action:
+    def __init__(self, applied_to: int) -> None:
+        self.applied_to = applied_to
+
+    def isOfType(self, kind: str) -> bool:  # noqa: N802 - Coin's API
+        return kind == "render"
+
+    def getWhatAppliedTo(self) -> int:  # noqa: N802 - Coin's API
+        return self.applied_to
+
+
+class FramePassTests(unittest.TestCase):
+    """The prepass is drawn at a frame's start, not for each later path."""
+
+    NODE, PATH, PATH_LIST = 0, 1, 2
+
+    def setUp(self) -> None:
+        def drew(*_args: Any) -> None:
+            raise DrewError
+
+        coin = types.SimpleNamespace(
+            SoGLRenderAction=types.SimpleNamespace(
+                getClassTypeId=lambda: "render"),
+            SoAction=types.SimpleNamespace(
+                NODE=self.NODE, PATH=self.PATH, PATH_LIST=self.PATH_LIST),
+            cast=drew)
+        self.saved = sys.modules.get("pivy")
+        sys.modules["pivy"] = types.SimpleNamespace(  # type: ignore
+            coin=coin)
+        self.frame = ao_pipeline.FramePass.__new__(ao_pipeline.FramePass)
+        self.frame.prepass = object()
+        self.settled: list[int] = []
+        self.frame.before = lambda: self.settled.append(1)
+
+    def tearDown(self) -> None:
+        if self.saved is not None:
+            sys.modules["pivy"] = self.saved
+        else:
+            sys.modules.pop("pivy", None)
+
+    def test_drawn_once_a_frame(self) -> None:
+        with self.assertRaises(DrewError):
+            self.frame._render(None, Action(self.NODE))
+        self.assertEqual(self.settled, [1])
+
+    def test_paths_drawn_later_are_passed_by(self) -> None:
+        for applied_to in (self.PATH, self.PATH_LIST):
+            self.frame._render(None, Action(applied_to))
+        self.assertEqual(self.settled, [])
 
 
 class LineTests(unittest.TestCase):
