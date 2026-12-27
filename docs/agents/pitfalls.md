@@ -18,7 +18,9 @@ each, is "Decisions" and "Gotchas" in `freecad/nxt/tree/DESIGN.md`.
   `QQuickWidget` instead.
 - **FreeCAD's progress indicator spins the event loop** during recompute:
   mouse moves and releases can arrive mid-operation. Make drag code
-  re-entrant; recompute only what changed (`doc.recompute([body])`).
+  re-entrant; recompute only what changed (`doc.recompute([body])`). OK
+  and Cancel land too, and delete the panel under the edit: a slot of a
+  deleted object must not raise, or PySide crashes.
 - **`setEdit` nests an event loop**; call it deferred, and open a
   transaction yourself (setEdit opens none).
 - A Gui observer with `slotChangedObject` breaks Python view providers

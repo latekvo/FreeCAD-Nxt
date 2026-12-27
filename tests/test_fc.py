@@ -51,5 +51,39 @@ class ActiveWorkbench(unittest.TestCase):
             self.assertEqual(fc.active_workbench_name(), "")
 
 
+class SetEdit(unittest.TestCase):
+    """A pattern's panel needs a 3D view in front, or FreeCAD crashes."""
+
+    def edit(self, active: object, views: list[object],
+             kind: str = "PartDesign::Transformed") -> list[str]:
+        log: list[str] = []
+        doc = mock.Mock(ActiveView=active)
+        doc.mdiViewsOfType.return_value = views
+        doc.createView.side_effect = lambda _t: log.append("create")
+        doc.setEdit.side_effect = lambda *_a: log.append("edit")
+        window = mock.Mock()
+        window.setActiveWindow.side_effect = log.append
+        obj = mock.Mock(Parents=())
+        obj.isDerivedFrom.side_effect = lambda base: base == kind
+        with mock.patch.object(Gui, "getMainWindow", create=True,
+                               new=lambda: window):
+            fc.set_edit(doc, obj)
+        return log
+
+    def test_a_spreadsheet_in_front_gives_way_first(self) -> None:
+        self.assertEqual(self.edit(object(), ["3d"]), ["3d", "edit"])
+
+    def test_a_closed_3d_view_is_opened(self) -> None:
+        self.assertEqual(self.edit(object(), []), ["create", "edit"])
+
+    def test_a_3d_view_in_front_stays(self) -> None:
+        view = mock.Mock(spec=["getSceneGraph"])
+        self.assertEqual(self.edit(view, ["other"]), ["edit"])
+
+    def test_a_drawing_stays_in_front_for_its_own_items(self) -> None:
+        self.assertEqual(self.edit(object(), ["3d"], "TechDraw::DrawView"),
+                         ["edit"])
+
+
 if __name__ == "__main__":
     unittest.main()

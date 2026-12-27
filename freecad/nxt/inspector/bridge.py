@@ -10,7 +10,7 @@ import FreeCAD as App
 import FreeCADGui as Gui
 
 from ..app import i18n
-from ..core import property_kinds
+from ..core import log, property_kinds, widgets
 from ..core.qt import QtCore, QtWidgets
 from ..tools import multi_transform, task_sync, variant
 from . import layout as inspector
@@ -114,7 +114,7 @@ class InspectorBridge(QtCore.QObject):
         self._signature: tuple[Any, ...] = ()
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(POLL_MS)
-        self._timer.timeout.connect(self._poll)
+        self._timer.timeout.connect(self._tick)
         self._edits: list[Callable[[], None]] = []
         # Edits run on the next event-loop turn: applying one recomputes
         # and rebuilds the cards, which must not destroy the field whose
@@ -154,6 +154,22 @@ class InspectorBridge(QtCore.QObject):
             return list(Gui.Selection.getSelection())
         except Exception:
             return []
+
+    def _guarded(self, work: Callable[[], None]) -> None:
+        """Run `work` from a timer, though it may outlive this bridge.
+
+        An edit recomputes, and FreeCAD runs the event loop meanwhile: OK
+        or Cancel there takes the task panel, and its bridge. An exception
+        leaving a slot of a deleted object crashes in PySide.
+        """
+        try:
+            work()
+        except Exception:  # noqa: BLE001 - from a Qt timer
+            if widgets.alive(self):
+                log.error("could not update the inspector")
+
+    def _tick(self) -> None:
+        self._guarded(self._poll)
 
     def _poll(self) -> None:
         if self._picking:
@@ -343,7 +359,7 @@ class InspectorBridge(QtCore.QObject):
     def _apply_edits(self) -> None:
         edits, self._edits = self._edits, []
         for edit in edits:
-            edit()
+            self._guarded(edit)
 
     @QtCore.Slot(str, "QVariant", str)
     def setValue(self, prop: str, value: Any, unit: str) -> None:
@@ -396,7 +412,7 @@ class InspectorBridge(QtCore.QObject):
     def _refresh_later(self) -> None:
         # Not while QML is still in the call: the rebuild would destroy
         # the field that asked before it could close its form.
-        QtCore.QTimer.singleShot(0, self.refresh)
+        QtCore.QTimer.singleShot(0, lambda: self._guarded(self.refresh))
 
     def _sole(self) -> Any:
         objects = self._objects()

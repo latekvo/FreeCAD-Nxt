@@ -1053,7 +1053,8 @@ class EditTransactionTests(unittest.TestCase):
         App.setActiveTransaction = self.open
         App.closeActiveTransaction = lambda abort=False: self.log.append(
             ("close", abort))
-        pad = types.SimpleNamespace(Name="Pad", Label="Pad")
+        pad = types.SimpleNamespace(Name="Pad", Label="Pad",
+                                    isDerivedFrom=lambda _t: False)
         gui_doc = types.SimpleNamespace(
             Document=types.SimpleNamespace(getObject=lambda n: pad),
             getInEdit=lambda: self.editing,

@@ -7,6 +7,8 @@ from typing import Any
 import FreeCAD as App
 import FreeCADGui as Gui
 
+VIEW3D = "Gui::View3DInventor"
+
 
 def active_view() -> Any:
     """The active document's view, or None.
@@ -48,6 +50,17 @@ def active_workbench_name() -> str:
         return type(workbench).__name__
 
 
+def _show_3d_view(gui_doc: Any) -> None:
+    """Bring a 3D view to the front, unless the active view is one."""
+    if hasattr(gui_doc.ActiveView, "getSceneGraph"):
+        return
+    views = gui_doc.mdiViewsOfType(VIEW3D)
+    if views:
+        Gui.getMainWindow().setActiveWindow(views[0])
+    else:
+        gui_doc.createView(VIEW3D)
+
+
 def set_edit(gui_doc: Any, obj: Any, mode: int = 0) -> Any:
     """Edit `obj` from its path in the document, as FreeCAD's tree does.
 
@@ -56,6 +69,10 @@ def set_edit(gui_doc: Any, obj: Any, mode: int = 0) -> Any:
     the origin (#298). The path from the top object carries them.
     Returns what setEdit does.
     """
+    if obj.isDerivedFrom("PartDesign::Transformed"):
+        # FreeCAD 26.3 crashes opening a pattern's panel from a
+        # spreadsheet or a drawing.
+        _show_3d_view(gui_doc)
     top, path = obj, ""
     try:
         for parent, sub in obj.Parents or ():
