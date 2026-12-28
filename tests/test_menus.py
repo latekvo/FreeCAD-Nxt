@@ -7,8 +7,11 @@ from __future__ import annotations
 
 import sys
 import tomllib
+import types
 import unittest
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -18,6 +21,7 @@ import fakes  # noqa: E402
 fakes.install()
 
 from freecad.nxt.menus import definitions as d  # noqa: E402
+from freecad.nxt.menus.present import CommandInfo  # noqa: E402
 
 DEFAULT = ROOT / "freecad" / "nxt" / "resources" / "menus" / "default.toml"
 BAR = ["nxt:isolate", "Std_ViewFitSelection", "Std_SetAppearance",
@@ -485,6 +489,41 @@ class RecomputeBodyTests(unittest.TestCase):
         loose = self.Thing("Loose")
         menu_actions.recompute_bodies([loose])
         self.assertFalse(hasattr(loose, "recomputed"))
+
+
+class SkipRecomputesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        import FreeCAD as App
+        self.doc = types.SimpleNamespace(
+            Name="Doc", Label="Doc", FileName="", RecomputesFrozen=False,
+            getObject=lambda name: None)
+        self.addCleanup(setattr, App, "ActiveDocument",
+                        getattr(App, "ActiveDocument", None))
+        App.ActiveDocument = self.doc
+        lookup = mock.patch(
+            "freecad.nxt.menus.runner.lookup",
+            lambda name: CommandInfo("Skip Recomputes")
+            if name == "Std_ToggleSkipRecompute" else None)
+        lookup.start()
+        self.addCleanup(lookup.stop)
+
+    def item(self) -> dict[str, Any]:
+        from freecad.nxt.tree import menu_actions
+        found: list[dict[str, Any]] = [
+            i for s in menu_actions.build_header()["sections"]
+            for i in s["items"] if i["command"] == "Std_ToggleSkipRecompute"]
+        self.assertEqual(len(found), 1)
+        return found[0]
+
+    def test_choosing_it_switches_both_ways(self) -> None:
+        from freecad.nxt.tree import menu_actions
+        bridge: Any = mock.Mock()
+        self.assertEqual(self.item()["label"], "Skip Recomputes")
+        menu_actions.run(bridge, self.item()["command"], [])
+        self.assertIs(self.doc.RecomputesFrozen, True)
+        self.assertEqual(self.item()["label"], "\u2713 Skip Recomputes")
+        menu_actions.run(bridge, self.item()["command"], [])
+        self.assertIs(self.doc.RecomputesFrozen, False)
 
 
 if __name__ == "__main__":

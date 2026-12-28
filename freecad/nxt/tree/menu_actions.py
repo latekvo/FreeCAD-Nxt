@@ -48,6 +48,10 @@ HEADER_ITEMS = ("nxt:show_all", "Std_ToggleObjects", "Std_HideObjects")
 #: The header's menu: the document's file.
 HEADER_FILE_ITEMS = ("nxt:open_file_location",)
 
+#: The header's menu: whether the document rebuilds on its own. `run` sets
+#: this itself: run without its checked state, the command only switches off.
+SKIP_RECOMPUTES = "Std_ToggleSkipRecompute"
+
 
 def build_header() -> dict[str, Any]:
     """The tree header's menu, as QML draws it."""
@@ -66,10 +70,16 @@ def build_header() -> dict[str, Any]:
         # A document never saved has no folder to open.
         if item["command"] == "nxt:open_file_location":
             item["enabled"] = bool(_document_folder(doc))
+    recomputes = entries((SKIP_RECOMPUTES,))
+    for item in recomputes:
+        if doc.RecomputesFrozen:
+            item["label"] = "\u2713 " + item["label"]
     return {"title": subject.title, "subtitle": subject.subtitle,
             "bar": [], "sections": [
                 {"name": translate(present.CONTEXT, "Visibility"),
                  "items": entries(HEADER_ITEMS)},
+                {"name": translate(present.CONTEXT, "Recompute"),
+                 "items": recomputes},
                 {"name": translate(present.CONTEXT, "File"),
                  "items": files}]}
 
@@ -203,12 +213,14 @@ def run(bridge: TreeBridge, command: str, names: list[str]) -> None:
             App.Console.PrintError("Nxt: could not switch document: %s\n"
                                    % exc)
         return
-    doc = App.ActiveDocument
+    doc: Any = App.ActiveDocument
     if doc is None:
         return
     objects = [o for o in (doc.getObject(n) for n in names) if o is not None]
     if command == "nxt:native_menu":
         runner.open_native_menu()
+    elif command == SKIP_RECOMPUTES:
+        doc.RecomputesFrozen = not doc.RecomputesFrozen
     elif command.startswith("edit:"):
         if len(objects) == 1:
             runner.run_edit(objects[0], command)
